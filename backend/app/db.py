@@ -1,0 +1,59 @@
+"""SQLite setup: the schema and how to open a connection. Only the standard library."""
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS repos (
+    id          INTEGER PRIMARY KEY,
+    owner       TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    ref         TEXT NOT NULL,            -- what the user asked for: branch, tag or sha
+    sha         TEXT NOT NULL,            -- the exact commit it resolved to
+    status      TEXT NOT NULL CHECK (status IN ('ingesting', 'ready', 'failed')),
+    error       TEXT,
+    local_path  TEXT NOT NULL,
+    file_count  INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (owner, name, sha)
+);
+
+CREATE TABLE IF NOT EXISTS files (
+    id          INTEGER PRIMARY KEY,
+    repo_id     INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    path        TEXT NOT NULL,            -- relative to the repo root, e.g. "app/main.py"
+    language    TEXT,
+    size_bytes  INTEGER NOT NULL,
+    line_count  INTEGER NOT NULL,
+    UNIQUE (repo_id, path)
+);
+
+CREATE TABLE IF NOT EXISTS chunks (
+    id          INTEGER PRIMARY KEY,
+    repo_id     INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    file_id     INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    path        TEXT NOT NULL,            -- copied from files.path so citations need no join
+    start_line  INTEGER NOT NULL,         -- 1-based, inclusive
+    end_line    INTEGER NOT NULL,         -- 1-based, inclusive
+    kind        TEXT NOT NULL,            -- window | module | function | class
+    symbol      TEXT,                     -- e.g. "RepoService.ingest"
+    content     TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chunks_repo_path ON chunks (repo_id, path, start_line);
+"""
+
+
+def connect(db_path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row             # rows behave like dicts: row["sha"]
+    conn.execute("PRAGMA foreign_keys = ON")   # SQLite leaves this off by default!
+    return conn
+
+
+def init_db(db_path: str) -> None:
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    with connect(db_path) as conn:
+        conn.executescript(SCHEMA)
