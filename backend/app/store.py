@@ -6,7 +6,21 @@ from dataclasses import dataclass
 
 from app.chunking import Chunk
 from app.db import connect
-from app.schemas import ChunkRecord, FileRecord, RepoRecord
+from app.search_terms import expand_for_index
+from app.schemas import ChunkRecord, FileRecord, RepoRecord, SearchHit
+
+
+def fts_row(chunk_id: int, path: str, symbol: str | None, content: str) -> tuple:
+    """What goes into chunks_fts for one chunk: original text plus split identifiers."""
+    return (
+        chunk_id,
+        f"{path} {expand_for_index(path)}",
+        f"{symbol or ''} {expand_for_index(symbol or '')}",
+        f"{content}\n{expand_for_index(content)}",
+    )
+
+
+FTS_INSERT = "INSERT INTO chunks_fts (rowid, path, symbol, body) VALUES (?, ?, ?, ?)"
 
 
 @dataclass
@@ -78,12 +92,14 @@ class RepoStore:
                     (repo_id, f.path, f.language, f.size_bytes, f.line_count),
                 )
                 file_id = cur.lastrowid  # we need it to link this file's chunks
-                conn.executemany(
-                    "INSERT INTO chunks (repo_id, file_id, path, start_line, end_line, kind, symbol, content)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    [(repo_id, file_id, f.path, c.start_line, c.end_line, c.kind, c.symbol, c.content)
-                     for c in chunks.get(f.path, [])],
-                )
+                for c in chunks.get(f.path, []):
+                    cur = conn.execute(
+                        "INSERT INTO chunks (repo_id, file_id, path, start_line, end_line, kind, symbol, content)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (repo_id, file_id, f.path, c.start_line, c.end_line, c.kind, c.symbol, c.content),
+                    )
+                    # Same transaction: a chunk is never stored without being searchable.
+                    conn.execute(FTS_INSERT, fts_row(cur.lastrowid, f.path, c.symbol, c.content))
             conn.execute(
                 "UPDATE repos SET status = 'ready', file_count = ?, updated_at = datetime('now') WHERE id = ?",
                 (len(files), repo_id),
@@ -130,3 +146,31 @@ class RepoStore:
         with closing(self._conn()) as conn:
             rows = conn.execute(sql, params).fetchall()
         return [ChunkRecord(**r) for r in rows]
+
+    # ---- search ------------------------------------------------------------
+
+    def backfill_search_index(self) -> int:
+        """Index chunks stored before the search index existed. Cheap no-op when up to date."""
+        with closing(self._conn()) as conn, conn:
+            rows = conn.execute(
+                "SELECT id, path, symbol, content FROM chunks"
+                " WHERE id NOT IN (SELECT rowid FROM chunks_fts)"
+            ).fetchall()
+            conn.executemany(FTS_INSERT, [fts_row(r["id"], r["path"], r["symbol"], r["content"]) for r in rows])
+        return len(rows)
+
+    def search_chunks(self, repo_id: int, match_query: str, limit: int) -> list[SearchHit]:
+        # bm25() weights per column (path, symbol, body): a hit in a function's name counts
+        # much more than a hit somewhere in its body. bm25 is "lower is better", so we negate it.
+        sql = """
+            SELECT c.path, c.start_line, c.end_line, c.kind, c.symbol, c.content,
+                   -bm25(chunks_fts, 3.0, 5.0, 1.0) AS score
+            FROM chunks_fts
+            JOIN chunks c ON c.id = chunks_fts.rowid
+            WHERE chunks_fts MATCH ? AND c.repo_id = ?
+            ORDER BY score DESC
+            LIMIT ?
+        """
+        with closing(self._conn()) as conn:
+            rows = conn.execute(sql, (match_query, repo_id, limit)).fetchall()
+        return [SearchHit(**r) for r in rows]

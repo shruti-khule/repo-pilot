@@ -57,6 +57,10 @@ class ChunkRecord(BaseModel):
     content: str
 
 
+class SearchHit(ChunkRecord):
+    score: float  # higher is better (negated BM25)
+
+
 class IngestResult(BaseModel):
     repo: RepoRecord
     files_skipped: dict[str, int]  # reason -> count (empty when cached)

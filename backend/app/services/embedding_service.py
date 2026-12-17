@@ -1,0 +1,33 @@
+from app.integrations.embedding_client import EmbeddingClient
+from app.schemas import ChunkRecord
+from app.store import RepoStore
+from app.vectors import to_blob
+
+MAX_EMBED_CHARS = 6000  # stay well under the model's token limit, even for long minified lines
+
+
+def embedding_text(chunk: ChunkRecord) -> str:
+    """What we actually embed: the code plus where it lives. The path and symbol name carry
+    a lot of meaning ("auth/middleware.py", "verify_token") that helps the match."""
+    header = f"File: {chunk.path}"
+    if chunk.symbol:
+        header += f"\nSymbol: {chunk.symbol}"
+    return f"{header}\n\n{chunk.content}"[:MAX_EMBED_CHARS]
+
+
+class EmbeddingService:
+    def __init__(self, store: RepoStore, client: EmbeddingClient):
+        self.store = store
+        self.client = client
+
+    async def embed_repo(self, repo_id: int, save_every: int = 256) -> int:
+        """Embed every chunk of the repo that has no vector yet. Safe to call again after a
+        failure: it saves as it goes and only picks up what's still missing."""
+        missing = self.store.chunks_missing_embeddings(repo_id, self.client.model)
+        for i in range(0, len(missing), save_every):
+            part = missing[i : i + save_every]
+            vectors = await self.client.embed([embedding_text(c) for c in part])
+            self.store.save_embeddings(
+                repo_id, self.client.model, [(c.id, to_blob(v)) for c, v in zip(part, vectors)]
+            )
+        return len(missing)

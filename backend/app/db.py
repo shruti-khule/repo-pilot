@@ -43,6 +43,19 @@ CREATE TABLE IF NOT EXISTS chunks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_chunks_repo_path ON chunks (repo_id, path, start_line);
+
+-- Full-text index over chunks. Its rowid is the chunk's id, so results join straight back.
+-- tokenchars '_' keeps snake_case identifiers as ONE token (parse_repo_url), and the
+-- expanded parts we add in Python (parse, repo, url) make plain-word questions match too.
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+    path, symbol, body,
+    tokenize = "porter unicode61 tokenchars '_'"
+);
+
+-- When a chunk is deleted (also via ON DELETE CASCADE), drop it from the index too.
+CREATE TRIGGER IF NOT EXISTS chunks_fts_delete AFTER DELETE ON chunks BEGIN
+    DELETE FROM chunks_fts WHERE rowid = old.id;
+END;
 """
 
 
