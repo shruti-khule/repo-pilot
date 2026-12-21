@@ -1,11 +1,17 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.dependencies import get_ingestion_service, get_repo_service, get_search_service, get_store
+from app.dependencies import (
+    get_embedding_service, get_ingestion_service, get_repo_service, get_search_service, get_store,
+)
 from app.integrations.github_client import GitHubError
 from app.schemas import ChunkRecord, FileRecord, IngestRequest, IngestResult, RepoRecord, RepoSummary, SearchHit
 from app.services.ingestion_service import IngestionInProgress, IngestionService
 from app.services.repo_service import RepoService
-from app.services.search_service import RepoNotFound, RepoNotReady, SearchService
+from app.integrations.voyage_client import VoyageError
+from app.services.embedding_service import EmbeddingService
+from app.services.search_service import (
+    RepoNotFound, RepoNotReady, SearchMode, SearchService, SemanticUnavailable,
+)
 from app.store import RepoStore
 
 router = APIRouter(prefix="/repos", tags=["repos"])
@@ -63,15 +69,38 @@ def list_ingested_chunks(
 
 
 @router.get("/ingested/{repo_id}/search", response_model=list[SearchHit])
-def search_repo(
+async def search_repo(
     repo_id: int,
     q: str = Query(min_length=1, max_length=500),
     limit: int = Query(10, ge=1, le=50),
+    mode: SearchMode = "hybrid",
     service: SearchService = Depends(get_search_service),
 ):
     try:
-        return service.search(repo_id, q, limit)
+        return await service.search(repo_id, q, limit, mode)
     except RepoNotFound as e:
         raise HTTPException(404, str(e))
-    except RepoNotReady as e:
+    except (RepoNotReady, SemanticUnavailable) as e:
         raise HTTPException(409, str(e))
+    except VoyageError as e:
+        raise HTTPException(502, str(e))
+
+
+@router.post("/ingested/{repo_id}/embed")
+async def embed_repo(
+    repo_id: int,
+    store: RepoStore = Depends(get_store),
+    service: EmbeddingService | None = Depends(get_embedding_service),
+):
+    """Embed any chunks that don't have a vector yet (repos ingested before feature 5, or a retry)."""
+    if service is None:
+        raise HTTPException(409, "Embeddings are not configured: set VOYAGE_API_KEY in .env")
+    repo = store.get_repo(repo_id)
+    if repo is None:
+        raise HTTPException(404, "No ingested repo with that id")
+    if repo.status != "ready":
+        raise HTTPException(409, f"Repo is {repo.status}, not ready")
+    try:
+        return {"embedded_chunks": await service.embed_repo(repo_id)}
+    except VoyageError as e:
+        raise HTTPException(502, str(e))

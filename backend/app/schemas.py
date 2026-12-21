@@ -49,6 +49,7 @@ class FileRecord(BaseModel):
 
 class ChunkRecord(BaseModel):
     """One piece of a file, with the exact lines it came from."""
+    id: int
     path: str
     start_line: int
     end_line: int
@@ -58,10 +59,13 @@ class ChunkRecord(BaseModel):
 
 
 class SearchHit(ChunkRecord):
-    score: float  # higher is better (negated BM25)
+    score: float          # higher is better; its scale depends on the mode
+    sources: list[str]    # which searches found it: "keyword", "semantic"
 
 
 class IngestResult(BaseModel):
     repo: RepoRecord
     files_skipped: dict[str, int]  # reason -> count (empty when cached)
     cached: bool  # True if this commit was already ingested
+    embedded_chunks: int = 0
+    embedding_error: str | None = None  # keyword search still works if this is set

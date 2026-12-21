@@ -1,16 +1,25 @@
 import asyncio
+import logging
 import shutil
 import tarfile
 import tempfile
+import time
 from collections import Counter
 from pathlib import Path, PurePosixPath
 
+import httpx
+
 from app.chunking import Chunk, chunk_file
 from app.config import Settings
+from app.integrations.voyage_client import VoyageError
+from app.log_utils import timed
 from app.integrations.github_client import GitHubClient
 from app.schemas import IngestResult
 from app.store import FileInfo, RepoStore
+from app.services.embedding_service import EmbeddingService
 from app.services.repo_service import parse_repo_url
+
+log = logging.getLogger(__name__)
 
 # Folders that are generated, vendored or tooling: never useful for answering questions.
 IGNORED_DIRS = {
@@ -118,22 +127,28 @@ class IngestionInProgress(Exception):
 
 
 class IngestionService:
-    def __init__(self, github: GitHubClient, store: RepoStore, settings: Settings):
+    def __init__(self, github: GitHubClient, store: RepoStore, settings: Settings,
+                 embeddings: EmbeddingService | None = None):
         self.github = github
         self.store = store
         self.settings = settings
+        self.embeddings = embeddings
 
     async def ingest(self, url: str, ref: str | None = None) -> IngestResult:
         owner, name = parse_repo_url(url)
+        started = time.perf_counter()
+        log.info("Ingest %s/%s (ref=%s) started", owner, name, ref or "default branch")
 
         # 1. Pin to an exact commit, so line numbers we cite later never drift.
         if ref is None:
             ref = (await self.github.get_repo(owner, name))["default_branch"]
         sha = await self.github.get_commit_sha(owner, name, ref)
+        log.info("Resolved %s -> commit %s", ref, sha[:7])
 
         # 2. The database, not the folder, now decides whether we already have it.
         existing = self.store.find_repo(owner, name, sha)
         if existing and existing.status == "ready":
+            log.info("Commit %s already ingested as repo %s, returning cached", sha[:7], existing.id)
             return IngestResult(repo=existing, files_skipped={}, cached=True)
         if existing and existing.status == "ingesting":
             raise IngestionInProgress(f"{owner}/{name}@{sha[:7]} is already being ingested")
@@ -143,14 +158,35 @@ class IngestionService:
 
         try:
             files, skipped = await self._download_and_extract(owner, name, sha, repo_dir)
-            chunks = await asyncio.to_thread(chunk_repo, repo_dir, files, self.settings)
-            await asyncio.to_thread(self.store.finish_ingest, repo_id, files, chunks)
+            log.info("Kept %d files, skipped %s", len(files), dict(skipped))
+
+            with timed(log, "Chunking"):
+                chunks = await asyncio.to_thread(chunk_repo, repo_dir, files, self.settings)
+            log.info("Made %d chunks", sum(len(c) for c in chunks.values()))
+
+            with timed(log, "Saving files, chunks and search index"):
+                await asyncio.to_thread(self.store.finish_ingest, repo_id, files, chunks)
         except Exception as e:
             # Record the failure so GET /repos/ingested shows what went wrong, then re-raise.
             self.store.fail_ingest(repo_id, str(e) or type(e).__name__)
             raise
 
-        return IngestResult(repo=self.store.get_repo(repo_id), files_skipped=dict(skipped), cached=False)
+        # Embeddings come AFTER the repo is ready, and a failure here doesn't fail the ingest:
+        # keyword search already works, and POST /repos/ingested/{id}/embed can retry later.
+        embedded, embedding_error = 0, None
+        if self.embeddings:
+            try:
+                with timed(log, "Embedding"):
+                    embedded = await self.embeddings.embed_repo(repo_id)
+            except (VoyageError, httpx.HTTPError) as e:
+                log.warning("Embedding repo %s failed: %s", repo_id, e)
+                embedding_error = str(e) or type(e).__name__
+
+        log.info("Ingest %s/%s@%s finished in %.1fs", owner, name, sha[:7], time.perf_counter() - started)
+        return IngestResult(
+            repo=self.store.get_repo(repo_id), files_skipped=dict(skipped), cached=False,
+            embedded_chunks=embedded, embedding_error=embedding_error,
+        )
 
     async def _download_and_extract(self, owner: str, name: str, sha: str, repo_dir: Path):
         # Download and unpack into a temp folder, then move it into place in one step.
@@ -159,13 +195,16 @@ class IngestionService:
         with tempfile.TemporaryDirectory(dir=repo_dir.parent) as tmp:
             tmp = Path(tmp)
             tar_path = tmp / "repo.tar.gz"
-            await self.github.download_tarball(owner, name, sha, tar_path, self.settings.max_tarball_bytes)
+            with timed(log, "Download"):
+                await self.github.download_tarball(owner, name, sha, tar_path, self.settings.max_tarball_bytes)
+            log.info("Tarball is %.1f MB", tar_path.stat().st_size / 1e6)
 
             staging = tmp / "files"
             staging.mkdir()
-            files, skipped = await asyncio.to_thread(
-                extract_tarball, tar_path, staging, self.settings.max_file_bytes
-            )
+            with timed(log, "Extract + filter"):
+                files, skipped = await asyncio.to_thread(
+                    extract_tarball, tar_path, staging, self.settings.max_file_bytes
+                )
             # A leftover folder from an earlier failed attempt would make move() nest inside it.
             if repo_dir.exists():
                 shutil.rmtree(repo_dir)

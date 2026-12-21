@@ -52,6 +52,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
     tokenize = "porter unicode61 tokenchars '_'"
 );
 
+-- One vector per chunk per model. Stored as raw float32 bytes (see app/vectors.py).
+-- `model` matters: vectors from different models can't be compared with each other.
+CREATE TABLE IF NOT EXISTS chunk_embeddings (
+    chunk_id    INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
+    repo_id     INTEGER NOT NULL,
+    model       TEXT NOT NULL,
+    vector      BLOB NOT NULL,
+    PRIMARY KEY (chunk_id, model)
+);
+
+CREATE INDEX IF NOT EXISTS idx_embeddings_repo_model ON chunk_embeddings (repo_id, model);
+
 -- When a chunk is deleted (also via ON DELETE CASCADE), drop it from the index too.
 CREATE TRIGGER IF NOT EXISTS chunks_fts_delete AFTER DELETE ON chunks BEGIN
     DELETE FROM chunks_fts WHERE rowid = old.id;

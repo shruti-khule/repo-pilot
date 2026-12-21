@@ -1,7 +1,7 @@
 import asyncio
 from typing import Literal
 
-from app.integrations.embedding_client import EmbeddingClient
+from app.integrations.voyage_client import VoyageClient
 from app.schemas import ChunkRecord, SearchHit
 from app.search_terms import build_match_query
 from app.store import RepoStore
@@ -23,7 +23,7 @@ class SemanticUnavailable(Exception):
 
 
 class SearchService:
-    def __init__(self, store: RepoStore, embedder: EmbeddingClient | None):
+    def __init__(self, store: RepoStore, embedder: VoyageClient | None):
         self.store = store
         self.embedder = embedder
 
@@ -40,7 +40,7 @@ class SearchService:
         semantic_ready = self.embedder is not None and await asyncio.to_thread(self._has_vectors, repo_id)
         if mode == "semantic":
             if not semantic_ready:
-                raise SemanticUnavailable("No embeddings for this repo: set EMBEDDING_API_KEY and call /embed")
+                raise SemanticUnavailable("No embeddings for this repo: set VOYAGE_API_KEY and call /embed")
             return await self._semantic(repo_id, question, limit)
 
         # hybrid: fall back to keyword-only when there are no vectors to search
@@ -61,7 +61,7 @@ class SearchService:
 
     async def _semantic_ranked(self, repo_id: int, question: str, limit: int) -> list[tuple[int, float]]:
         """(chunk_id, cosine similarity), best first."""
-        [query_vector] = await self.embedder.embed([question])
+        [query_vector] = await self.embedder.embed([question], input_type="query")
         ids, matrix = await asyncio.to_thread(self.store.load_embeddings, repo_id, self.embedder.model)
         return [(int(ids[row]), sim) for row, sim in top_k(query_vector, matrix, limit)]
 

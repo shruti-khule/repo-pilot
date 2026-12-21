@@ -1,7 +1,12 @@
-from app.integrations.embedding_client import EmbeddingClient
+import logging
+import time
+
+from app.integrations.voyage_client import VoyageClient, estimate_tokens
 from app.schemas import ChunkRecord
 from app.store import RepoStore
 from app.vectors import to_blob
+
+log = logging.getLogger(__name__)
 
 MAX_EMBED_CHARS = 6000  # stay well under the model's token limit, even for long minified lines
 
@@ -16,7 +21,7 @@ def embedding_text(chunk: ChunkRecord) -> str:
 
 
 class EmbeddingService:
-    def __init__(self, store: RepoStore, client: EmbeddingClient):
+    def __init__(self, store: RepoStore, client: VoyageClient):
         self.store = store
         self.client = client
 
@@ -24,10 +29,17 @@ class EmbeddingService:
         """Embed every chunk of the repo that has no vector yet. Safe to call again after a
         failure: it saves as it goes and only picks up what's still missing."""
         missing = self.store.chunks_missing_embeddings(repo_id, self.client.model)
+        total_tokens = sum(estimate_tokens(embedding_text(c)) for c in missing)
+        log.info("Embedding %d chunks (~%d tokens) with %s", len(missing), total_tokens, self.client.model)
+        start = time.perf_counter()
         for i in range(0, len(missing), save_every):
             part = missing[i : i + save_every]
-            vectors = await self.client.embed([embedding_text(c) for c in part])
+            vectors = await self.client.embed([embedding_text(c) for c in part], input_type="document")
             self.store.save_embeddings(
                 repo_id, self.client.model, [(c.id, to_blob(v)) for c, v in zip(part, vectors)]
             )
+            done = i + len(part)
+            elapsed = time.perf_counter() - start
+            eta = elapsed / done * (len(missing) - done)
+            log.info("Embedded %d/%d chunks (%.0fs elapsed, ~%.0fs left)", done, len(missing), elapsed, eta)
         return len(missing)

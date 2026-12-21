@@ -1,8 +1,8 @@
 from functools import lru_cache
- 
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
- 
- 
+
+
 class Settings(BaseSettings):
     """All app config, read once from environment variables or a .env file."""
 
@@ -10,6 +10,7 @@ class Settings(BaseSettings):
 
     github_token: str | None = None
     github_timeout: float = 10.0
+    log_level: str = "INFO"   # DEBUG shows every Voyage batch
 
     # Ingestion
     data_dir: str = "data"                       # where repos are unpacked
@@ -21,10 +22,20 @@ class Settings(BaseSettings):
     chunk_overlap: int = 10       # lines repeated between neighbouring windows
     max_chunk_lines: int = 100    # a Python def/class longer than this gets split further
 
+    # Embeddings: Voyage AI only. voyage-code-4 is their code model and includes 200M free tokens.
+    voyage_api_key: str | None = None    # leave empty to run with keyword search only
+    voyage_model: str = "voyage-code-4"
+    # Your account's rate limits (Voyage dashboard -> Rate Limits). The client paces itself to
+    # stay under them. Defaults suit a free account WITHOUT a payment method, which is very slow.
+    # After adding a payment method (free tokens still apply), voyage-code-4 allows 8M tokens and
+    # 2000 requests per minute: set VOYAGE_TOKENS_PER_MINUTE=1000000 and VOYAGE_REQUESTS_PER_MINUTE=1000.
+    voyage_tokens_per_minute: int = 1000000
+    voyage_requests_per_minute: int = 1000
+
     # Database
     db_path: str = "data/repo_pilot.db"
-    
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
- 
