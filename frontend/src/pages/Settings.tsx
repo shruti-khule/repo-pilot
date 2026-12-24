@@ -18,13 +18,14 @@ const USED: { method: string; path: string; use: string }[] = [
   { method: 'get', path: '/repos/ingested/{repo_id}/chunks', use: 'File viewer, outline, inspect panel' },
   { method: 'get', path: '/repos/ingested/{repo_id}/search', use: 'Search tab, Assistant' },
   { method: 'post', path: '/repos/ingested/{repo_id}/embed', use: 'Generate embeddings' },
+  { method: 'post', path: '/repos/ingested/{repo_id}/ask', use: 'LLM answers in the Assistant' },
 ]
 
 const GAPS = [
   'No endpoint reports the embedding provider, model or whether VOYAGE_API_KEY is set. Use the probe below to test a repository.',
   'No chunk or embedding counts per repository, so the dashboard shows files and lines but not chunk totals.',
   'No raw file endpoint: files are rebuilt from their indexed chunks (exact for every indexed line).',
-  'No written answers yet: the Assistant shows retrieved code, not generated text.',
+  'No endpoint reports the LLM provider or model up front; the model name appears on each answer once one comes back.',
   'Indexing is one long request with no progress events, so progress shows elapsed time only.',
   'No delete endpoint, so repositories cannot be removed from the UI.',
   'No CORS middleware: the frontend reaches the backend through the Vite proxy at /api.',
@@ -125,6 +126,17 @@ export function Settings() {
               </div>
               {probe.msg && <Notice tone={probe.ok ? 'accent' : 'amber'} className="mt-3">{probe.msg}</Notice>}
             </div>
+          </div>
+        </Card>
+
+        <Card>
+          <div className="border-b border-line px-4 py-3"><h2 className="text-[13px] font-medium">Answers (LLM)</h2></div>
+          <div className="p-4 text-[13px]">
+            <dl className="grid grid-cols-[120px_1fr] gap-y-2">
+              <dt className="text-subtle">API</dt><dd>Any OpenAI-compatible chat API <span className="text-subtle">· backend default</span> <span className="font-mono text-xs">api.groq.com/openai/v1</span></dd>
+              <dt className="text-subtle">Model</dt><dd><span className="font-mono text-xs">LLM_MODEL</span> <span className="text-subtle">· backend default</span> <span className="font-mono text-xs">openai/gpt-oss-120b</span></dd>
+              <dt className="text-subtle">Status</dt><dd className="text-muted">Not reported by the API. Without <span className="font-mono text-xs">LLM_API_KEY</span>, Answer mode in the Assistant says so and offers search instead. Each answer shows the model that wrote it.</dd>
+            </dl>
           </div>
         </Card>
 

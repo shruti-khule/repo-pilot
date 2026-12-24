@@ -29,8 +29,17 @@ class Settings(BaseSettings):
     # stay under them. Defaults suit a free account WITHOUT a payment method, which is very slow.
     # After adding a payment method (free tokens still apply), voyage-code-4 allows 8M tokens and
     # 2000 requests per minute: set VOYAGE_TOKENS_PER_MINUTE=1000000 and VOYAGE_REQUESTS_PER_MINUTE=1000.
-    voyage_tokens_per_minute: int = 1000000
-    voyage_requests_per_minute: int = 1000
+    voyage_tokens_per_minute: int = 10_000
+    voyage_requests_per_minute: int = 3
+
+    # Answering questions. Any OpenAI-compatible chat API works. Default: Groq's free tier
+    # (no card; get a key at console.groq.com/keys). For Gemini's free tier instead use
+    # LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai and a Gemini model name.
+    llm_api_key: str | None = None
+    llm_base_url: str = "https://api.groq.com/openai/v1"
+    llm_model: str = "openai/gpt-oss-120b"
+    llm_max_tokens: int = 4000       # answer length cap; free tiers count it against tokens/minute
+    ask_top_k: int = 6               # chunks sent to the model; 6 fits Groq's free 8K tokens/minute
 
     # Database
     db_path: str = "data/repo_pilot.db"

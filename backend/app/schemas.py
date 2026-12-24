@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class RepoSummary(BaseModel):
@@ -69,3 +70,29 @@ class IngestResult(BaseModel):
     cached: bool  # True if this commit was already ingested
     embedded_chunks: int = 0
     embedding_error: str | None = None  # keyword search still works if this is set
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    top_k: int | None = Field(default=None, ge=1, le=20)   # None = settings.ask_top_k
+    detail: Literal["brief", "detailed"] = "detailed"
+
+
+class Citation(BaseModel):
+    """One [n] marker in the answer, resolved to the chunk it points at."""
+    number: int
+    chunk_id: int
+    path: str
+    start_line: int
+    end_line: int
+
+
+class AskResponse(BaseModel):
+    answer: str
+    citations: list[Citation]        # valid citations, in order of first use
+    invalid_citations: list[int]     # numbers the model cited that we never sent it
+    grounded: bool                   # True when there is at least one citation and none are invalid
+    sources: list[SearchHit]         # every chunk sent to the model; sources[n-1] is snippet [n]
+    retrieval_mode: str
+    model: str                       # the model that actually answered
+    finish_reason: str | None      # "length" means the answer was cut off

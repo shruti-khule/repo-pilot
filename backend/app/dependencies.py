@@ -2,7 +2,9 @@ from fastapi import Request
 
 from app.config import get_settings
 from app.integrations.github_client import GitHubClient
+from app.integrations.llm_client import LLMClient
 from app.integrations.voyage_client import VoyageClient
+from app.services.ask_service import AskService
 from app.services.embedding_service import EmbeddingService
 from app.services.ingestion_service import IngestionService
 from app.services.repo_service import RepoService
@@ -39,3 +41,10 @@ def get_ingestion_service(request: Request) -> IngestionService:
 
 def get_search_service(request: Request) -> SearchService:
     return SearchService(get_store(request), get_embedder(request))
+
+
+def get_ask_service(request: Request) -> AskService | None:
+    llm: LLMClient | None = request.app.state.llm
+    if llm is None:
+        return None
+    return AskService(get_search_service(request), llm, get_settings().ask_top_k)

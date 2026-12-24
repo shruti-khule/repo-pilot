@@ -1,10 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.dependencies import (
-    get_embedding_service, get_ingestion_service, get_repo_service, get_search_service, get_store,
+    get_ask_service, get_embedding_service, get_ingestion_service, get_repo_service, get_search_service, get_store,
 )
 from app.integrations.github_client import GitHubError
-from app.schemas import ChunkRecord, FileRecord, IngestRequest, IngestResult, RepoRecord, RepoSummary, SearchHit
+from app.schemas import (
+    AskRequest, AskResponse, ChunkRecord, FileRecord, IngestRequest, IngestResult, RepoRecord, RepoSummary, SearchHit,
+)
+from app.integrations.llm_client import LLMError
+from app.services.ask_service import AskService
 from app.services.ingestion_service import IngestionInProgress, IngestionService
 from app.services.repo_service import RepoService
 from app.integrations.voyage_client import VoyageError
@@ -103,4 +107,23 @@ async def embed_repo(
     try:
         return {"embedded_chunks": await service.embed_repo(repo_id)}
     except VoyageError as e:
+        raise HTTPException(502, str(e))
+
+
+@router.post("/ingested/{repo_id}/ask", response_model=AskResponse)
+async def ask_repo(
+    repo_id: int,
+    body: AskRequest,
+    service: AskService | None = Depends(get_ask_service),
+):
+    """Answer a question from the repo's code, citing snippets as [n]; citations are checked."""
+    if service is None:
+        raise HTTPException(409, "No LLM configured: set LLM_API_KEY in .env")
+    try:
+        return await service.ask(repo_id, body.question, body.top_k, body.detail)
+    except RepoNotFound as e:
+        raise HTTPException(404, str(e))
+    except RepoNotReady as e:
+        raise HTTPException(409, str(e))
+    except (VoyageError, LLMError) as e:
         raise HTTPException(502, str(e))

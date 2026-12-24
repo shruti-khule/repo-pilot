@@ -77,6 +77,32 @@ export interface IngestResult {
   embedding_error: string | null
 }
 
+/** POST /repos/ingested/{id}/ask */
+export interface AskRequest {
+  question: string
+  top_k?: number | null // 1-20; null = backend default (ASK_TOP_K)
+}
+
+/** One [n] marker in the answer, resolved to the snippet it points at. */
+export interface Citation {
+  number: number
+  chunk_id: number
+  path: string
+  start_line: number
+  end_line: number
+}
+
+export interface AskResponse {
+  answer: string // Markdown with [n] citation markers
+  citations: Citation[] // valid citations, in order of first use
+  invalid_citations: number[] // numbers the model cited that were never sent to it
+  grounded: boolean // at least one citation and none invalid
+  sources: SearchHit[] // every chunk sent to the model; sources[n-1] is snippet [n]
+  retrieval_mode: string // "semantic", or "keyword" when the repo has no vectors
+  model: string
+  finish_reason: string | null // "length" = cut off at LLM_MAX_TOKENS
+}
+
 export interface EmbedResult {
   embedded_chunks: number
 }
@@ -182,6 +208,10 @@ export const api = {
 
   /** POST /repos/ingested/{id}/embed : embeds chunks that have no vector yet (needs VOYAGE_API_KEY). */
   embed: (id: number) => request<EmbedResult>(`/repos/ingested/${id}/embed`, { method: 'POST' }),
+
+  /** POST /repos/ingested/{id}/ask : retrieves snippets, asks the LLM, checks its [n] citations. 409 when no LLM is configured. */
+  ask: (id: number, body: AskRequest, signal?: AbortSignal) =>
+    request<AskResponse>(`/repos/ingested/${id}/ask`, { method: 'POST', body: JSON.stringify({ question: body.question, top_k: body.top_k ?? null }), signal }),
 
   /** FastAPI's schema document: used as a health check and to list what the backend offers. */
   openapi: (signal?: AbortSignal) => request<OpenApiDoc>('/openapi.json', { signal }),

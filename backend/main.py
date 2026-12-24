@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from app.config import get_settings
 from app.db import init_db
 from app.integrations.github_client import GitHubClient
+from app.integrations.llm_client import LLMClient
 from app.integrations.voyage_client import VoyageClient
 from app.log_utils import setup_logging
 from app.routers import repos
@@ -29,11 +30,18 @@ async def lifespan(app: FastAPI):
         )
         if settings.voyage_api_key else None
     )
+    # Optional too: without an LLM key, search works but /ask returns 409.
+    app.state.llm = (
+        LLMClient(settings.llm_api_key, settings.llm_base_url, settings.llm_model, settings.llm_max_tokens)
+        if settings.llm_api_key else None
+    )
     yield
     # Shutdown: release them cleanly.
     await app.state.github.close()
     if app.state.embedder:
         await app.state.embedder.close()
+    if app.state.llm:
+        await app.state.llm.close()
 
 
 app = FastAPI(title="RepoPilot API", lifespan=lifespan)
