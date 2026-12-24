@@ -5,6 +5,7 @@ from app.integrations.github_client import GitHubClient
 from app.integrations.llm_client import LLMClient
 from app.integrations.voyage_client import VoyageClient
 from app.services.ask_service import AskService
+from app.services.code_map_service import CodeMapService
 from app.services.embedding_service import EmbeddingService
 from app.services.ingestion_service import IngestionService
 from app.services.repo_service import RepoService
@@ -48,3 +49,7 @@ def get_ask_service(request: Request) -> AskService | None:
     if llm is None:
         return None
     return AskService(get_search_service(request), llm, get_settings().ask_top_k)
+
+
+def get_code_map_service(request: Request) -> CodeMapService:
+    return CodeMapService(get_store(request))

@@ -64,6 +64,29 @@ CREATE TABLE IF NOT EXISTS chunk_embeddings (
 
 CREATE INDEX IF NOT EXISTS idx_embeddings_repo_model ON chunk_embeddings (repo_id, model);
 
+-- Python import graph (feature 7). One row per import statement target.
+-- dst_path is NULL for stdlib / third-party modules; `module` still says which one.
+CREATE TABLE IF NOT EXISTS imports (
+    id          INTEGER PRIMARY KEY,
+    repo_id     INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    src_path    TEXT NOT NULL,            -- file containing the import
+    dst_path    TEXT,                     -- repo file it imports, if any
+    module      TEXT NOT NULL,
+    names       TEXT NOT NULL,            -- JSON {"name": "local name"} for `from m import name`
+    module_ref  TEXT,                     -- local name of the whole module, e.g. "np"
+    line        INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_imports_src ON imports (repo_id, src_path);
+CREATE INDEX IF NOT EXISTS idx_imports_dst ON imports (repo_id, dst_path);
+
+-- Marks a repo whose graph has been built, so a repo with no imports isn't rebuilt every time.
+CREATE TABLE IF NOT EXISTS import_graphs (
+    repo_id     INTEGER PRIMARY KEY REFERENCES repos(id) ON DELETE CASCADE,
+    edge_count  INTEGER NOT NULL,
+    built_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- When a chunk is deleted (also via ON DELETE CASCADE), drop it from the index too.
 CREATE TRIGGER IF NOT EXISTS chunks_fts_delete AFTER DELETE ON chunks BEGIN
     DELETE FROM chunks_fts WHERE rowid = old.id;

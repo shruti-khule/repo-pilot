@@ -1,14 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.dependencies import (
-    get_ask_service, get_embedding_service, get_ingestion_service, get_repo_service, get_search_service, get_store,
+    get_ask_service, get_code_map_service, get_embedding_service, get_ingestion_service, get_repo_service, get_search_service, get_store,
 )
 from app.integrations.github_client import GitHubError
 from app.schemas import (
-    AskRequest, AskResponse, ChunkRecord, FileRecord, IngestRequest, IngestResult, RepoRecord, RepoSummary, SearchHit,
+    AskRequest, AskResponse, ChunkRecord, CodeMapOverview, FileMap, ImpactReport, FileRecord, IngestRequest, IngestResult, RepoRecord, RepoSummary, SearchHit,
 )
 from app.integrations.llm_client import LLMError
 from app.services.ask_service import AskService
+from app.services.code_map_service import CodeMapService, FileNotInRepo, SymbolNotFound
 from app.services.ingestion_service import IngestionInProgress, IngestionService
 from app.services.repo_service import RepoService
 from app.integrations.voyage_client import VoyageError
@@ -127,3 +128,47 @@ async def ask_repo(
         raise HTTPException(409, str(e))
     except (VoyageError, LLMError) as e:
         raise HTTPException(502, str(e))
+
+
+# ---- code map (feature 7) ----------------------------------------------------
+# Python only for now. The graph is built from the stored snapshot on first use.
+
+def _map_errors(e: Exception) -> HTTPException:
+    if isinstance(e, (RepoNotFound, FileNotInRepo, SymbolNotFound)):
+        return HTTPException(404, str(e))
+    if isinstance(e, RepoNotReady):
+        return HTTPException(409, str(e))
+    raise e
+
+
+@router.get("/ingested/{repo_id}/map", response_model=CodeMapOverview)
+async def code_map(repo_id: int, service: CodeMapService = Depends(get_code_map_service)):
+    """Every Python file with its import counts, the import edges, core files and entry points."""
+    try:
+        return await service.overview(repo_id)
+    except (RepoNotFound, RepoNotReady) as e:
+        raise _map_errors(e)
+
+
+@router.get("/ingested/{repo_id}/map/file", response_model=FileMap)
+async def code_map_file(repo_id: int, path: str, service: CodeMapService = Depends(get_code_map_service)):
+    """What one file imports, and which files import it, with the import line numbers."""
+    try:
+        return await service.file_map(repo_id, path)
+    except (RepoNotFound, RepoNotReady, FileNotInRepo) as e:
+        raise _map_errors(e)
+
+
+@router.get("/ingested/{repo_id}/map/impact", response_model=ImpactReport)
+async def code_map_impact(
+    repo_id: int,
+    path: str,
+    symbol: str = Query(min_length=1, max_length=200),
+    depth: int = Query(3, ge=1, le=6),
+    service: CodeMapService = Depends(get_code_map_service),
+):
+    """What could break if `symbol` in `path` changes: files using it (with lines) and files that depend on those."""
+    try:
+        return await service.impact(repo_id, path, symbol, depth)
+    except (RepoNotFound, RepoNotReady, FileNotInRepo, SymbolNotFound) as e:
+        raise _map_errors(e)

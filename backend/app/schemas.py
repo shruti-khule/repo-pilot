@@ -75,7 +75,7 @@ class IngestResult(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     top_k: int | None = Field(default=None, ge=1, le=20)   # None = settings.ask_top_k
-    detail: Literal["brief", "detailed"] = "detailed"
+    detail: Literal["brief", "detailed"] = "detailed"        # how long and structured the answer is
 
 
 class Citation(BaseModel):
@@ -96,3 +96,62 @@ class AskResponse(BaseModel):
     retrieval_mode: str
     model: str                       # the model that actually answered
     finish_reason: str | None      # "length" means the answer was cut off
+
+
+# ---- code map (feature 7) ----------------------------------------------------
+
+class ImportRef(BaseModel):
+    """One import statement, seen from either end."""
+    path: str | None            # the other file (None for an external module)
+    module: str
+    names: list[str]            # what was imported by name; empty when the whole module was
+    line: int                   # line of the import statement, in the importing file
+
+
+class FileMap(BaseModel):
+    path: str
+    imports: list[ImportRef]          # repo files this file imports
+    external: list[str]               # stdlib / third-party modules it imports
+    imported_by: list[ImportRef]      # repo files that import this file (line is in THEIR file)
+
+
+class MapNode(BaseModel):
+    path: str
+    imports: int                # how many repo files it imports
+    imported_by: int            # how many repo files import it
+
+
+class CodeMapOverview(BaseModel):
+    files: list[MapNode]
+    edges: list[tuple[str, str]]          # (importer, imported), repo files only
+    core: list[MapNode]                   # most imported files: what everything else builds on
+    entry_points: list[str]               # files nothing imports that look runnable
+    external: dict[str, int]              # top-level external package -> number of files using it
+
+
+class Usage(BaseModel):
+    line: int
+    code: str
+
+
+class DirectImpact(BaseModel):
+    path: str
+    import_line: int
+    usages: list[Usage]         # lines that actually use the symbol
+    is_test: bool
+
+
+class IndirectImpact(BaseModel):
+    path: str
+    via: list[str]              # import chain from a direct user to this file
+    is_test: bool
+
+
+class ImpactReport(BaseModel):
+    path: str
+    symbol: str
+    defined_at: int             # line where the symbol is defined
+    direct: list[DirectImpact]
+    indirect: list[IndirectImpact]
+    tests: list[str]            # test files among direct and indirect users
+    note: str | None = None     # limits of the analysis that apply to this answer

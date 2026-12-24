@@ -1,5 +1,6 @@
 """All SQL lives here. Services call these methods and never write SQL themselves."""
 
+import json
 import sqlite3
 import threading
 from contextlib import closing
@@ -8,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from app.chunking import Chunk
+from app.code_map import ImportEdge
 from app.db import connect
 from app.search_terms import expand_for_index
 from app.vectors import from_blob
@@ -234,3 +236,39 @@ class RepoStore:
         with self._cache_lock:
             self._vector_cache[key] = (ids, matrix)
         return ids, matrix
+
+    # ---- import graph (feature 7) --------------------------------------------
+
+    def has_import_graph(self, repo_id: int) -> bool:
+        with closing(self._conn()) as conn:
+            return conn.execute("SELECT 1 FROM import_graphs WHERE repo_id = ?", (repo_id,)).fetchone() is not None
+
+    def save_import_graph(self, repo_id: int, edges: list[ImportEdge]) -> None:
+        """Replace the repo's graph and mark it built, in one transaction."""
+        with closing(self._conn()) as conn, conn:
+            conn.execute("DELETE FROM imports WHERE repo_id = ?", (repo_id,))
+            conn.executemany(
+                "INSERT INTO imports (repo_id, src_path, dst_path, module, names, module_ref, line)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(repo_id, e.src_path, e.dst_path, e.module, json.dumps(e.names), e.module_ref, e.line)
+                 for e in edges],
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO import_graphs (repo_id, edge_count) VALUES (?, ?)", (repo_id, len(edges))
+            )
+
+    def list_imports(self, repo_id: int, src_path: str | None = None, dst_path: str | None = None) -> list[ImportEdge]:
+        """Edges of the graph, optionally only those from one file or into one file."""
+        sql, args = "SELECT * FROM imports WHERE repo_id = ?", [repo_id]
+        if src_path is not None:
+            sql += " AND src_path = ?"
+            args.append(src_path)
+        if dst_path is not None:
+            sql += " AND dst_path = ?"
+            args.append(dst_path)
+        with closing(self._conn()) as conn:
+            rows = conn.execute(sql + " ORDER BY src_path, line", args).fetchall()
+        return [
+            ImportEdge(r["src_path"], r["dst_path"], r["module"], json.loads(r["names"]), r["module_ref"], r["line"])
+            for r in rows
+        ]

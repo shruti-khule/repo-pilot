@@ -77,6 +77,65 @@ export interface IngestResult {
   embedding_error: string | null
 }
 
+// ---- code map (feature 7, Python only) ----------------------------------------
+
+/** One import statement, seen from either end. `line` is in the importing file. */
+export interface ImportRef {
+  path: string | null
+  module: string
+  names: string[]
+  line: number
+}
+
+export interface FileMap {
+  path: string
+  imports: ImportRef[]
+  external: string[]
+  imported_by: ImportRef[]
+}
+
+export interface MapNode {
+  path: string
+  imports: number
+  imported_by: number
+}
+
+export interface CodeMapOverview {
+  files: MapNode[]
+  edges: [string, string][]
+  core: MapNode[]
+  entry_points: string[]
+  external: Record<string, number>
+}
+
+export interface Usage {
+  line: number
+  code: string
+}
+
+export interface DirectImpact {
+  path: string
+  import_line: number
+  usages: Usage[]
+  is_test: boolean
+}
+
+export interface IndirectImpact {
+  path: string
+  via: string[]
+  is_test: boolean
+}
+
+export interface ImpactReport {
+  path: string
+  symbol: string
+  defined_at: number
+  direct: DirectImpact[]
+  indirect: IndirectImpact[]
+  tests: string[]
+  note: string | null
+}
+
 /** POST /repos/ingested/{id}/ask */
 export interface AskRequest {
   question: string
@@ -212,6 +271,17 @@ export const api = {
   /** POST /repos/ingested/{id}/ask : retrieves snippets, asks the LLM, checks its [n] citations. 409 when no LLM is configured. */
   ask: (id: number, body: AskRequest, signal?: AbortSignal) =>
     request<AskResponse>(`/repos/ingested/${id}/ask`, { method: 'POST', body: JSON.stringify({ question: body.question, top_k: body.top_k ?? null }), signal }),
+
+  /** GET /repos/ingested/{id}/map : Python import graph, built on first use. */
+  codeMap: (id: number, signal?: AbortSignal) => request<CodeMapOverview>(`/repos/ingested/${id}/map`, { signal }),
+
+  /** GET /repos/ingested/{id}/map/file : what one file imports and what imports it. */
+  fileMap: (id: number, path: string, signal?: AbortSignal) =>
+    request<FileMap>(`/repos/ingested/${id}/map/file${qs({ path })}`, { signal }),
+
+  /** GET /repos/ingested/{id}/map/impact : who uses a top-level symbol, directly and through imports. 404 if not defined there. */
+  impact: (id: number, path: string, symbol: string, depth?: number, signal?: AbortSignal) =>
+    request<ImpactReport>(`/repos/ingested/${id}/map/impact${qs({ path, symbol, depth })}`, { signal }),
 
   /** FastAPI's schema document: used as a health check and to list what the backend offers. */
   openapi: (signal?: AbortSignal) => request<OpenApiDoc>('/openapi.json', { signal }),
