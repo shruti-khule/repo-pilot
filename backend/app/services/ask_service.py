@@ -2,7 +2,7 @@ import logging
 
 from app.citations import check_citations, normalize_answer
 from app.integrations.llm_client import LLMClient
-from app.log_utils import timed
+from app.log_utils import Stopwatch, cite_files, result, timed
 from app.schemas import AskResponse, SearchHit
 from app.services.search_service import SearchService, SemanticUnavailable
 
@@ -71,16 +71,19 @@ class AskService:
         self, repo_id: int, question: str, top_k: int | None = None, detail: str = "detailed",
     ) -> AskResponse:
         top_k = top_k or self.default_top_k
+        watch = Stopwatch()
 
         # 1. Retrieve. Semantic for now; keyword if this repo has no vectors (or no Voyage key).
         mode = "semantic"
         try:
-            sources = await self.search.search(repo_id, question, top_k, mode="semantic")
+            sources = await self.search.search(repo_id, question, top_k, mode="semantic", log_step="ask.retrieve")
         except SemanticUnavailable:
             mode = "keyword"
-            sources = await self.search.search(repo_id, question, top_k, mode="keyword")
+            sources = await self.search.search(repo_id, question, top_k, mode="keyword", log_step="ask.retrieve")
 
         if not sources:
+            result("ask", repo=repo_id, q=question, detail=detail, mode=mode, snippets=0, grounded=False,
+                   note="no matching code, LLM not called", took=watch.seconds)
             return AskResponse(
                 answer="I couldn't find any code in this repository related to that question.",
                 citations=[], invalid_citations=[], grounded=False, sources=[],
@@ -98,10 +101,10 @@ class AskService:
         citations, invalid = check_citations(answer, sources)
         if invalid:
             log.warning("Answer cited snippets that were never sent: %s", invalid)
-        log.info(
-            "answer: %d chars, %d citations, %d invalid, tokens in=%s out=%s",
-            len(answer), len(citations), len(invalid), reply.input_tokens, reply.output_tokens,
-        )
+        result("ask", repo=repo_id, q=question, detail=detail, mode=mode, snippets=len(sources),
+               citations=len(citations), invalid=invalid or None, grounded=bool(citations) and not invalid,
+               finish=reply.finish_reason, chars=len(answer),
+               cited=cite_files(sources, [c.number for c in citations]), took=watch.seconds)
 
         return AskResponse(
             answer=answer,

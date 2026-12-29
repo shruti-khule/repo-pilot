@@ -126,6 +126,7 @@ class CodeMapOverview(BaseModel):
     edges: list[tuple[str, str]]          # (importer, imported), repo files only
     core: list[MapNode]                   # most imported files: what everything else builds on
     entry_points: list[str]               # files nothing imports that look runnable
+    public_api: str | None = None         # package __init__.py that re-exports the most (libraries)
     external: dict[str, int]              # top-level external package -> number of files using it
 
 
@@ -155,3 +156,72 @@ class ImpactReport(BaseModel):
     indirect: list[IndirectImpact]
     tests: list[str]            # test files among direct and indirect users
     note: str | None = None     # limits of the analysis that apply to this answer
+
+
+# ---- guided tour (feature 8) ---------------------------------------------------
+
+class TourStop(BaseModel):
+    number: int
+    path: str
+    reason: str                 # why it's on the tour, e.g. "Imported by 9 files"
+    imports: int
+    imported_by: int
+    explanation: str            # Markdown with [n] citations
+    citations: list[Citation]
+
+
+class Tour(BaseModel):
+    repo_id: int
+    intro: str                  # what the project is and how the stops fit together
+    intro_citations: list[Citation]
+    stops: list[TourStop]
+    sources: list[SearchHit]    # sources[n-1] is snippet [n]
+    invalid_citations: list[int]
+    grounded: bool              # every stop has a citation, and no citation is invalid
+    model: str
+    created_at: datetime
+    cached: bool = False
+
+
+# ---- compare two versions (feature 9) ------------------------------------------
+
+class CompareRequest(BaseModel):
+    base_id: int                # the older snapshot (repo id from /repos/ingested)
+    head_id: int                # the newer snapshot of the same GitHub repo
+    question: str = Field(min_length=1, max_length=2000)
+    top_k: int | None = Field(default=None, ge=1, le=10)   # snippets per version
+
+
+class VersionRef(BaseModel):
+    repo_id: int
+    ref: str
+    sha: str
+
+
+class CompareSource(SearchHit):
+    version: Literal["base", "head", "both"]   # "both": identical code in both versions
+    repo_id: int                                # the snapshot the line numbers belong to (head for "both")
+
+
+class CompareCitation(Citation):
+    version: Literal["base", "head", "both"]
+    repo_id: int
+
+
+class FileChange(BaseModel):
+    path: str
+    status: Literal["added", "removed", "modified", "unchanged"]
+
+
+class CompareResponse(BaseModel):
+    answer: str
+    base: VersionRef
+    head: VersionRef
+    citations: list[CompareCitation]
+    invalid_citations: list[int]
+    grounded: bool                  # at least one citation, none invalid
+    cites_both_versions: bool       # cites old code AND new code, as a claim about change should
+    sources: list[CompareSource]    # sources[n-1] is snippet [n]
+    changed_files: list[FileChange] # status of every file the snippets come from
+    model: str
+    finish_reason: str | None

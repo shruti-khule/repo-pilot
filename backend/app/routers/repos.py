@@ -1,15 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.dependencies import (
-    get_ask_service, get_code_map_service, get_embedding_service, get_ingestion_service, get_repo_service, get_search_service, get_store,
+    get_ask_service, get_code_map_service, get_compare_service, get_tour_service, get_embedding_service, get_ingestion_service, get_repo_service, get_search_service, get_store,
 )
 from app.integrations.github_client import GitHubError
 from app.schemas import (
-    AskRequest, AskResponse, ChunkRecord, CodeMapOverview, FileMap, ImpactReport, FileRecord, IngestRequest, IngestResult, RepoRecord, RepoSummary, SearchHit,
+    AskRequest, AskResponse, ChunkRecord, CodeMapOverview, FileMap, ImpactReport, FileRecord, IngestRequest, IngestResult, RepoRecord, RepoSummary, SearchHit, Tour,
+    CompareRequest, CompareResponse,
 )
 from app.integrations.llm_client import LLMError
 from app.services.ask_service import AskService
 from app.services.code_map_service import CodeMapService, FileNotInRepo, SymbolNotFound
+from app.services.tour_service import TourService
+from app.services.compare_service import CompareService, NotSameRepo
 from app.services.ingestion_service import IngestionInProgress, IngestionService
 from app.services.repo_service import RepoService
 from app.integrations.voyage_client import VoyageError
@@ -172,3 +175,56 @@ async def code_map_impact(
         return await service.impact(repo_id, path, symbol, depth)
     except (RepoNotFound, RepoNotReady, FileNotInRepo, SymbolNotFound) as e:
         raise _map_errors(e)
+
+
+# ---- guided tour (feature 8) -------------------------------------------------
+
+@router.get("/ingested/{repo_id}/tour", response_model=Tour)
+async def repo_tour(
+    repo_id: int,
+    stops: int = Query(6, ge=2, le=10),
+    refresh: bool = False,
+    service: TourService | None = Depends(get_tour_service),
+):
+    """An onboarding path: entry points, then the most imported files, each explained with citations.
+    Cached per repo; pass refresh=true to write a new one (costs one LLM call)."""
+    if service is None:
+        raise HTTPException(409, "No LLM configured: set LLM_API_KEY in .env")
+    try:
+        return await service.tour(repo_id, stops, refresh)
+    except RepoNotFound as e:
+        raise HTTPException(404, str(e))
+    except RepoNotReady as e:
+        raise HTTPException(409, str(e))
+    except LLMError as e:
+        raise HTTPException(502, str(e))
+
+
+# ---- compare two versions (feature 9) ------------------------------------------
+
+@router.get("/ingested/{repo_id}/versions", response_model=list[RepoRecord])
+def list_versions(repo_id: int, store: RepoStore = Depends(get_store)):
+    """Every ready snapshot of the same GitHub repo (including this one), newest first."""
+    repo = store.get_repo(repo_id)
+    if repo is None:
+        raise HTTPException(404, "No ingested repo with that id")
+    return store.list_versions(repo.owner, repo.name)
+
+
+@router.post("/compare", response_model=CompareResponse)
+async def compare_versions(body: CompareRequest, service: CompareService | None = Depends(get_compare_service)):
+    """How did something change between two snapshots? Cites snippets from both, and checks them."""
+    if service is None:
+        raise HTTPException(409, "No LLM configured: set LLM_API_KEY in .env")
+    if body.base_id == body.head_id:
+        raise HTTPException(400, "Pick two different versions")
+    try:
+        return await service.compare(body.base_id, body.head_id, body.question, body.top_k)
+    except NotSameRepo as e:
+        raise HTTPException(400, str(e))
+    except RepoNotFound as e:
+        raise HTTPException(404, str(e))
+    except RepoNotReady as e:
+        raise HTTPException(409, str(e))
+    except (VoyageError, LLMError) as e:
+        raise HTTPException(502, str(e))

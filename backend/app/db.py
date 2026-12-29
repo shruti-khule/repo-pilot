@@ -87,6 +87,15 @@ CREATE TABLE IF NOT EXISTS import_graphs (
     built_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Generated guided tours (feature 8). Cached because each one costs an LLM call.
+CREATE TABLE IF NOT EXISTS tours (
+    repo_id     INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    max_stops   INTEGER NOT NULL,
+    body        TEXT NOT NULL,            -- the Tour response as JSON
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (repo_id, max_stops)
+);
+
 -- When a chunk is deleted (also via ON DELETE CASCADE), drop it from the index too.
 CREATE TRIGGER IF NOT EXISTS chunks_fts_delete AFTER DELETE ON chunks BEGIN
     DELETE FROM chunks_fts WHERE rowid = old.id;

@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.log_utils import Stopwatch, result
+
 log = logging.getLogger(__name__)
 
 
@@ -47,6 +49,7 @@ class LLMClient:
             "max_tokens": self.max_tokens,
             "temperature": self.temperature,   # low: we want faithful answers, not creative ones
         }
+        watch = Stopwatch()
         for attempt in range(self.max_retries + 1):
             try:
                 response = await self._client.post("/chat/completions", json=payload)
@@ -75,6 +78,10 @@ class LLMClient:
             data = response.json()
             choice = data["choices"][0]
             usage = data.get("usage") or {}
+            # One line per model call: the numbers to watch against free-tier limits.
+            result("llm", model=data.get("model", self.model), tokens_in=usage.get("prompt_tokens"),
+                   tokens_out=usage.get("completion_tokens"), max_tokens=self.max_tokens,
+                   finish=choice.get("finish_reason"), retries=attempt or None, took=watch.seconds)
             return LLMReply(
                 text=(choice["message"].get("content") or "").strip(),
                 model=data.get("model", self.model),

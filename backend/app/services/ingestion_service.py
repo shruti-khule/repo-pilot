@@ -12,7 +12,7 @@ import httpx
 from app.chunking import Chunk, chunk_file
 from app.config import Settings
 from app.integrations.voyage_client import VoyageError
-from app.log_utils import timed
+from app.log_utils import result, timed
 from app.integrations.github_client import GitHubClient
 from app.schemas import IngestResult
 from app.store import FileInfo, RepoStore
@@ -149,6 +149,8 @@ class IngestionService:
         existing = self.store.find_repo(owner, name, sha)
         if existing and existing.status == "ready":
             log.info("Commit %s already ingested as repo %s, returning cached", sha[:7], existing.id)
+            result("ingest", repo=existing.id, name=f"{owner}/{name}", ref=ref, sha=sha[:7], cached=True,
+                   took=time.perf_counter() - started)
             return IngestResult(repo=existing, files_skipped={}, cached=True)
         if existing and existing.status == "ingesting":
             raise IngestionInProgress(f"{owner}/{name}@{sha[:7]} is already being ingested")
@@ -162,13 +164,16 @@ class IngestionService:
 
             with timed(log, "Chunking"):
                 chunks = await asyncio.to_thread(chunk_repo, repo_dir, files, self.settings)
-            log.info("Made %d chunks", sum(len(c) for c in chunks.values()))
+            chunk_count = sum(len(c) for c in chunks.values())
+            log.info("Made %d chunks", chunk_count)
 
             with timed(log, "Saving files, chunks and search index"):
                 await asyncio.to_thread(self.store.finish_ingest, repo_id, files, chunks)
         except Exception as e:
             # Record the failure so GET /repos/ingested shows what went wrong, then re-raise.
             self.store.fail_ingest(repo_id, str(e) or type(e).__name__)
+            result("ingest", repo=repo_id, name=f"{owner}/{name}", ref=ref, sha=sha[:7],
+                   error=str(e) or type(e).__name__, took=time.perf_counter() - started)
             raise
 
         # Embeddings come AFTER the repo is ready, and a failure here doesn't fail the ingest:
@@ -183,6 +188,10 @@ class IngestionService:
                 embedding_error = str(e) or type(e).__name__
 
         log.info("Ingest %s/%s@%s finished in %.1fs", owner, name, sha[:7], time.perf_counter() - started)
+        result("ingest", repo=repo_id, name=f"{owner}/{name}", ref=ref, sha=sha[:7], cached=False,
+               files=len(files), skipped=dict(skipped), chunks=chunk_count,
+               embedded=embedded if self.embeddings else "off", embed_error=embedding_error,
+               took=time.perf_counter() - started)
         return IngestResult(
             repo=self.store.get_repo(repo_id), files_skipped=dict(skipped), cached=False,
             embedded_chunks=embedded, embedding_error=embedding_error,

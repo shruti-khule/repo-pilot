@@ -37,6 +37,11 @@ export function CodeMapTab({ repo }: { repo: RepoRecord }) {
           <SectionTitle icon={<PlayCircle className="size-3.5" />} hint="Nothing imports them, and they look runnable">Entry points</SectionTitle>
           {m.entry_points.length ? (
             <ul className="space-y-1">{m.entry_points.map((p) => <li key={p}><FileButton path={p} onClick={select} active={p === selected} /></li>)}</ul>
+          ) : m.public_api ? (
+            <div className="space-y-1">
+              <p className="text-[11px] text-subtle">No runnable script, so this looks like a library. Its public API:</p>
+              <FileButton path={m.public_api} onClick={select} active={m.public_api === selected} />
+            </div>
           ) : <p className="text-xs text-subtle">None found.</p>}
         </Card>
 

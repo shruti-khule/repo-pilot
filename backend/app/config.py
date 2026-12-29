@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     github_token: str | None = None
     github_timeout: float = 10.0
     log_level: str = "INFO"   # DEBUG shows every Voyage batch
+    # Every log line also goes to log_file. RESULT lines (one per pipeline step, handy for
+    # docs/TEST_RESULTS.md) also go to results_file on their own. Set either to "" to turn it off.
+    log_file: str = "logs/repo_pilot.log"
+    results_file: str = "logs/results.log"
 
     # Ingestion
     data_dir: str = "data"                       # where repos are unpacked
@@ -38,7 +42,9 @@ class Settings(BaseSettings):
     llm_api_key: str | None = None
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_model: str = "openai/gpt-oss-120b"
-    llm_max_tokens: int = 4000       # answer length cap; free tiers count it against tokens/minute
+    # Answer length cap. gpt-oss spends part of this on hidden reasoning before it writes, so a
+    # detailed answer needs room. Free tiers count it against tokens per minute.
+    llm_max_tokens: int = 3000
     ask_top_k: int = 6               # chunks sent to the model; 6 fits Groq's free 8K tokens/minute
 
     # Database

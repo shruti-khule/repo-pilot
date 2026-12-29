@@ -2,6 +2,7 @@ import logging
 import time
 
 from app.integrations.voyage_client import VoyageClient, estimate_tokens
+from app.log_utils import result
 from app.schemas import ChunkRecord
 from app.store import RepoStore
 from app.vectors import to_blob
@@ -25,9 +26,10 @@ class EmbeddingService:
         self.store = store
         self.client = client
 
-    async def embed_repo(self, repo_id: int, save_every: int = 256) -> int:
+    async def embed_repo(self, repo_id: int, save_every: int = 32) -> int:
         """Embed every chunk of the repo that has no vector yet. Safe to call again after a
-        failure: it saves as it goes and only picks up what's still missing."""
+        failure: it saves every `save_every` chunks and only picks up what's still missing.
+        Small groups mean little work is lost if something crashes on a slow free-tier run."""
         missing = self.store.chunks_missing_embeddings(repo_id, self.client.model)
         total_tokens = sum(estimate_tokens(embedding_text(c)) for c in missing)
         log.info("Embedding %d chunks (~%d tokens) with %s", len(missing), total_tokens, self.client.model)
@@ -42,4 +44,6 @@ class EmbeddingService:
             elapsed = time.perf_counter() - start
             eta = elapsed / done * (len(missing) - done)
             log.info("Embedded %d/%d chunks (%.0fs elapsed, ~%.0fs left)", done, len(missing), elapsed, eta)
+        result("embed", repo=repo_id, model=self.client.model, chunks=len(missing), tokens=f"~{total_tokens}",
+               note="already embedded" if not missing else None, took=time.perf_counter() - start)
         return len(missing)

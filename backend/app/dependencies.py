@@ -6,6 +6,8 @@ from app.integrations.llm_client import LLMClient
 from app.integrations.voyage_client import VoyageClient
 from app.services.ask_service import AskService
 from app.services.code_map_service import CodeMapService
+from app.services.tour_service import TourService
+from app.services.compare_service import CompareService
 from app.services.embedding_service import EmbeddingService
 from app.services.ingestion_service import IngestionService
 from app.services.repo_service import RepoService
@@ -53,3 +55,17 @@ def get_ask_service(request: Request) -> AskService | None:
 
 def get_code_map_service(request: Request) -> CodeMapService:
     return CodeMapService(get_store(request))
+
+
+def get_tour_service(request: Request) -> TourService | None:
+    llm: LLMClient | None = request.app.state.llm
+    if llm is None:
+        return None
+    return TourService(get_store(request), get_code_map_service(request), llm)
+
+
+def get_compare_service(request: Request) -> CompareService | None:
+    llm: LLMClient | None = request.app.state.llm
+    if llm is None:
+        return None
+    return CompareService(get_store(request), get_search_service(request), llm)

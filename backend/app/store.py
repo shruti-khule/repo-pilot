@@ -272,3 +272,31 @@ class RepoStore:
             ImportEdge(r["src_path"], r["dst_path"], r["module"], json.loads(r["names"]), r["module_ref"], r["line"])
             for r in rows
         ]
+
+    # ---- tours (feature 8) ----------------------------------------------------
+
+    def get_tour(self, repo_id: int, max_stops: int) -> str | None:
+        with closing(self._conn()) as conn:
+            row = conn.execute(
+                "SELECT body FROM tours WHERE repo_id = ? AND max_stops = ?", (repo_id, max_stops)
+            ).fetchone()
+        return row["body"] if row else None
+
+    def save_tour(self, repo_id: int, max_stops: int, body: str) -> None:
+        with closing(self._conn()) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO tours (repo_id, max_stops, body) VALUES (?, ?, ?)",
+                (repo_id, max_stops, body),
+            )
+
+    # ---- versions (feature 9) -------------------------------------------------
+
+    def list_versions(self, owner: str, name: str) -> list[RepoRecord]:
+        """Every ready snapshot of one GitHub repo, newest first."""
+        with closing(self._conn()) as conn:
+            rows = conn.execute(
+                "SELECT * FROM repos WHERE owner = ? AND name = ? AND status = 'ready'"
+                " ORDER BY created_at DESC, id DESC",
+                (owner, name),
+            ).fetchall()
+        return [RepoRecord(**r) for r in rows]

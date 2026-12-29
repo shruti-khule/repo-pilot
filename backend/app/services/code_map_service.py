@@ -6,7 +6,7 @@ from collections import Counter, deque
 from pathlib import Path, PurePosixPath
 
 from app.code_map import ImportEdge, build_module_index, find_usages, parse_imports
-from app.log_utils import timed
+from app.log_utils import Stopwatch, result, timed
 from app.schemas import (
     CodeMapOverview, DirectImpact, FileMap, ImpactReport, ImportRef, IndirectImpact, MapNode, Usage,
 )
@@ -88,13 +88,33 @@ class CodeMapService:
     # ---- views ------------------------------------------------------------------
 
     async def overview(self, repo_id: int) -> CodeMapOverview:
-        return await asyncio.to_thread(self._overview, repo_id)
+        watch = Stopwatch()
+        m = await asyncio.to_thread(self._overview, repo_id)
+        result("map", repo=repo_id, files=len(m.files), edges=len(m.edges), entry_points=m.entry_points,
+               public_api=m.public_api, core=[n.path for n in m.core[:5]],
+               external=list(m.external)[:5], took=watch.seconds)
+        return m
 
     async def file_map(self, repo_id: int, path: str) -> FileMap:
-        return await asyncio.to_thread(self._file_map, repo_id, path)
+        watch = Stopwatch()
+        f = await asyncio.to_thread(self._file_map, repo_id, path)
+        result("map.file", repo=repo_id, path=path, imports=len(f.imports), imported_by=len(f.imported_by),
+               importers=sorted({i.path for i in f.imported_by})[:8], external=f.external[:5], took=watch.seconds)
+        return f
 
     async def impact(self, repo_id: int, path: str, symbol: str, max_depth: int = 3) -> ImpactReport:
-        return await asyncio.to_thread(self._impact, repo_id, path, symbol, max_depth)
+        watch = Stopwatch()
+        try:
+            r = await asyncio.to_thread(self._impact, repo_id, path, symbol, max_depth)
+        except (FileNotInRepo, SymbolNotFound) as e:
+            result("impact", repo=repo_id, target=f"{path}::{symbol}", error=str(e), took=watch.seconds)
+            raise
+        result("impact", repo=repo_id, target=f"{path}::{symbol}", defined_at=r.defined_at,
+               direct=len(r.direct), indirect=len(r.indirect), tests=len(r.tests),
+               direct_files=[d.path for d in r.direct][:8],
+               usages=sum(len(d.usages) for d in r.direct), note="class-level" if r.note else None,
+               took=watch.seconds)
+        return r
 
     def _overview(self, repo_id: int) -> CodeMapOverview:
         repo_dir = self._ensure_graph(repo_id)
@@ -106,8 +126,11 @@ class CodeMapService:
         in_deg = Counter(dst for _, dst in internal)
         nodes = [MapNode(path=p, imports=out_deg[p], imported_by=in_deg[p]) for p in paths]
 
-        core = sorted((n for n in nodes if n.imported_by and not is_test_path(n.path)),
-                      key=lambda n: (-n.imported_by, n.path))[:10]
+        # Core = most imported by the project's own code. Tests are left out of this count:
+        # in a library, every test imports the package, which says nothing about its design.
+        app_in_deg = Counter(dst for src, dst in internal if not is_test_path(src))
+        core = sorted((n for n in nodes if app_in_deg[n.path] and not is_test_path(n.path)),
+                      key=lambda n: (-app_in_deg[n.path], n.path))[:10]
         entry_points = [
             n.path for n in nodes
             if n.imported_by == 0 and not is_test_path(n.path)
@@ -121,7 +144,17 @@ class CodeMapService:
                 external_users.setdefault(top, set()).add(e.src_path)
         external = dict(sorted(((k, len(v)) for k, v in external_users.items()), key=lambda kv: (-kv[1], kv[0])))
 
-        return CodeMapOverview(files=nodes, edges=internal, core=core, entry_points=entry_points, external=external)
+        # A library has no main script: its "front door" is the package __init__.py that
+        # re-exports the public API. Use the one that imports the most project files.
+        public_api = max(
+            (n for n in nodes if PurePosixPath(n.path).name == "__init__.py" and not is_test_path(n.path)
+             and n.imports),
+            key=lambda n: (n.imports, -n.path.count("/")), default=None,
+        )
+        return CodeMapOverview(
+            files=nodes, edges=internal, core=core, entry_points=entry_points, external=external,
+            public_api=public_api.path if public_api else None,
+        )
 
     def _file_map(self, repo_id: int, path: str) -> FileMap:
         self._ensure_graph(repo_id)

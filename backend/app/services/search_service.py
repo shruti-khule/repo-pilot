@@ -1,7 +1,9 @@
 import asyncio
+import logging
 from typing import Literal
 
 from app.integrations.voyage_client import VoyageClient
+from app.log_utils import Stopwatch, result
 from app.schemas import ChunkRecord, SearchHit
 from app.search_terms import build_match_query
 from app.store import RepoStore
@@ -27,7 +29,19 @@ class SearchService:
         self.store = store
         self.embedder = embedder
 
-    async def search(self, repo_id: int, question: str, limit: int = 10, mode: SearchMode = "hybrid") -> list[SearchHit]:
+    async def search(self, repo_id: int, question: str, limit: int = 10, mode: SearchMode = "hybrid",
+                     log_step: str | None = "search") -> list[SearchHit]:
+        """log_step: the RESULT line's name ("search"), or None when a caller such as Ask
+        logs its own line."""
+        watch = Stopwatch()
+        hits, used = await self._run(repo_id, question, limit, mode)
+        if log_step:
+            result(log_step, repo=repo_id, mode=used if used == mode else f"{mode}->{used}", q=question,
+                   hits=len(hits), top=[f"{h.path}:{h.start_line}-{h.end_line}" for h in hits[:3]],
+                   took=watch.seconds)
+        return hits
+
+    async def _run(self, repo_id: int, question: str, limit: int, mode: SearchMode) -> tuple[list[SearchHit], str]:
         repo = self.store.get_repo(repo_id)
         if repo is None:
             raise RepoNotFound(f"No ingested repo with id {repo_id}")
@@ -35,18 +49,18 @@ class SearchService:
             raise RepoNotReady(f"Repo is {repo.status}, not ready")
 
         if mode == "keyword":
-            return await asyncio.to_thread(self._keyword, repo_id, question, limit)
+            return await asyncio.to_thread(self._keyword, repo_id, question, limit), "keyword"
 
         semantic_ready = self.embedder is not None and await asyncio.to_thread(self._has_vectors, repo_id)
         if mode == "semantic":
             if not semantic_ready:
                 raise SemanticUnavailable("No embeddings for this repo: set VOYAGE_API_KEY and call /embed")
-            return await self._semantic(repo_id, question, limit)
+            return await self._semantic(repo_id, question, limit), "semantic"
 
         # hybrid: fall back to keyword-only when there are no vectors to search
         if not semantic_ready:
-            return await asyncio.to_thread(self._keyword, repo_id, question, limit)
-        return await self._hybrid(repo_id, question, limit)
+            return await asyncio.to_thread(self._keyword, repo_id, question, limit), "keyword"
+        return await self._hybrid(repo_id, question, limit), "hybrid"
 
     # ---- the three strategies ------------------------------------------------
 

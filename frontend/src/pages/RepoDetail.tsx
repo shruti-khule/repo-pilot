@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
-import { ArrowLeft, Code2, ExternalLink, FileCode, GitBranch, GitCommitHorizontal, LayoutGrid, Network, RefreshCw, Search, Sparkles, Star } from 'lucide-react'
+import { ArrowLeft, Code2, Compass, ExternalLink, FileCode, GitBranch, GitCommitHorizontal, GitCompare, LayoutGrid, Network, RefreshCw, Search, Sparkles, Star } from 'lucide-react'
 import { CodeMapTab } from '../components/CodeMapTab'
+import { CompareTab } from '../components/CompareTab'
+import { TourTab } from '../components/TourTab'
 import { FileTree } from '../components/FileTree'
 import { FileViewer } from '../components/FileViewer'
 import { LanguageBar } from '../components/LanguageBar'
@@ -14,7 +16,7 @@ import { bytes, compact, errorMessage, fullDate, num, shortSha, timeAgo } from '
 import { useIngest } from '../lib/ingest'
 import { useAsync, useInterval } from '../lib/useAsync'
 
-type Tab = 'code' | 'search' | 'map' | 'overview'
+type Tab = 'code' | 'search' | 'tour' | 'map' | 'compare' | 'overview'
 
 export function RepoDetail() {
   const id = Number(useParams().id)
@@ -52,7 +54,9 @@ export function RepoDetail() {
           {([
             ['code', 'Code', Code2],
             ['search', 'Search', Search],
+            ['tour', 'Tour', Compass],
             ['map', 'Map', Network],
+            ['compare', 'Compare', GitCompare],
             ['overview', 'Overview', LayoutGrid],
           ] as const).map(([t, label, Icon]) => (
             <button key={t} onClick={() => setTab(t)} aria-current={tab === t} className={cx('-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 pb-2.5 text-[13px] transition-colors', tab === t ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg')}>
@@ -73,6 +77,10 @@ export function RepoDetail() {
           <CodeTab repo={r} />
         ) : tab === 'search' ? (
           <div className="h-full overflow-y-auto"><div className="mx-auto max-w-5xl px-5 py-6 md:px-8"><SearchPanel repo={r} /></div></div>
+        ) : tab === 'tour' ? (
+          <div className="h-full overflow-y-auto"><TourTab key={r.id} repo={r} /></div>
+        ) : tab === 'compare' ? (
+          <div className="h-full overflow-y-auto"><CompareTab key={r.id} repo={r} /></div>
         ) : tab === 'map' ? (
           <div className="h-full overflow-y-auto"><CodeMapTab repo={r} /></div>
         ) : (

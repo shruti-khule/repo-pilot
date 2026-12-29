@@ -105,6 +105,7 @@ export interface CodeMapOverview {
   edges: [string, string][]
   core: MapNode[]
   entry_points: string[]
+  public_api: string | null // a library's package __init__.py: its front door
   external: Record<string, number>
 }
 
@@ -134,6 +135,59 @@ export interface ImpactReport {
   indirect: IndirectImpact[]
   tests: string[]
   note: string | null
+}
+
+// ---- guided tour (feature 8) -----------------------------------------------------
+
+export interface TourStop {
+  number: number
+  path: string
+  reason: string
+  imports: number
+  imported_by: number
+  explanation: string // Markdown with [n] citations
+  citations: Citation[]
+}
+
+export interface Tour {
+  repo_id: number
+  intro: string
+  intro_citations: Citation[]
+  stops: TourStop[]
+  sources: SearchHit[] // sources[n-1] is snippet [n]
+  invalid_citations: number[]
+  grounded: boolean
+  model: string
+  created_at: string
+  cached: boolean
+}
+
+// ---- compare two versions (feature 9) -------------------------------------------
+
+export type VersionSide = 'base' | 'head' | 'both'
+
+export interface CompareSource extends SearchHit {
+  version: VersionSide
+  repo_id: number
+}
+
+export interface CompareCitation extends Citation {
+  version: VersionSide
+  repo_id: number
+}
+
+export interface CompareResponse {
+  answer: string
+  base: { repo_id: number; ref: string; sha: string }
+  head: { repo_id: number; ref: string; sha: string }
+  citations: CompareCitation[]
+  invalid_citations: number[]
+  grounded: boolean
+  cites_both_versions: boolean
+  sources: CompareSource[]
+  changed_files: { path: string; status: 'added' | 'removed' | 'modified' | 'unchanged' }[]
+  model: string
+  finish_reason: string | null
 }
 
 /** POST /repos/ingested/{id}/ask */
@@ -282,6 +336,17 @@ export const api = {
   /** GET /repos/ingested/{id}/map/impact : who uses a top-level symbol, directly and through imports. 404 if not defined there. */
   impact: (id: number, path: string, symbol: string, depth?: number, signal?: AbortSignal) =>
     request<ImpactReport>(`/repos/ingested/${id}/map/impact${qs({ path, symbol, depth })}`, { signal }),
+
+  /** GET /repos/ingested/{id}/tour : cached; refresh=true writes a new one (one LLM call). */
+  tour: (id: number, opts: { stops?: number; refresh?: boolean } = {}, signal?: AbortSignal) =>
+    request<Tour>(`/repos/ingested/${id}/tour${qs({ stops: opts.stops, refresh: opts.refresh ? 'true' : undefined })}`, { signal }),
+
+  /** GET /repos/ingested/{id}/versions : ready snapshots of the same GitHub repo, newest first (includes this one). */
+  versions: (id: number, signal?: AbortSignal) => request<RepoRecord[]>(`/repos/ingested/${id}/versions`, { signal }),
+
+  /** POST /repos/compare : how something changed between two snapshots, citing both. */
+  compare: (body: { base_id: number; head_id: number; question: string; top_k?: number | null }, signal?: AbortSignal) =>
+    request<CompareResponse>('/repos/compare', { method: 'POST', body: JSON.stringify(body), signal }),
 
   /** FastAPI's schema document: used as a health check and to list what the backend offers. */
   openapi: (signal?: AbortSignal) => request<OpenApiDoc>('/openapi.json', { signal }),
